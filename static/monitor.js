@@ -33,7 +33,7 @@ window.onclick = function (event) {
 };
 
 // Inisialisasi Peta
-var map = L.map("map").setView([-7.0589, 111.814], 15);
+var map = L.map("map").setView([-7.624301786861105, 111.19373772969006], 15);
 L.tileLayer("https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}", {
   maxZoom: 20,
   subdomains: ["mt0", "mt1", "mt2", "mt3"],
