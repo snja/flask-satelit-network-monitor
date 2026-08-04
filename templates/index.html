@@ -5,114 +5,76 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Satelit Network Monitor</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <!-- Memanggil CSS Terpisah -->
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body data-is-admin="{{ 'true' if is_admin else 'false' }}">
 
-<button class="btn-floating-exit" onclick="toggleFullMap()">❌ Keluar Peta</button>
+<button class="btn-floating-exit" data-action="exitFullMap">Kembali</button>
 
 <div class="container">
     <div class="top-bar">
-        <h2>🛰️ Monitor Jaringan</h2>
-        
+        <h2>Pemantauan Jaringan</h2>
         <div class="action-controls">
-            <button class="btn-map-mode" onclick="toggleFullMap()">🌐 Full Map</button>
-
+            <button class="btn-map-mode" data-action="fullMap">Peta Penuh</button>
             {% if is_admin %}
-                <button class="btn-trigger" onclick="openModal('addModal')">➕ Tambah</button>
-                <a href="/logout" style="text-decoration:none;"><button class="btn-lock">🔒 Lock</button></a>
+                <button class="btn-trigger" data-action="openAdd">Tambah</button>
+                <button class="btn-lock" data-action="logout">Lock</button>
             {% else %}
-                <button class="btn-trigger" style="background:#475569;" onclick="openModal('loginModal')">🔑 Unlock</button>
+                <button class="btn-trigger" data-action="openLogin">Buka Kunci</button>
             {% endif %}
         </div>
     </div>
-    
-    <span class="hint">* {% if is_admin %}Klik kanan (tahan lama di HP) pada peta untuk menambah koordinat otomatis.{% else %}Silakan unlock untuk mengedit topologi.{% endif %}</span>
-    
-    <div class="map-wrapper">
-        <div id="map"></div>
+
+    <span class="hint" id="hint"></span>
+
+    <div class="stats" id="stats"></div>
+
+    <div class="dashboard">
+        <div class="map-wrapper">
+            <div id="map"></div>
+        </div>
+        <div class="sidebar">
+            <div class="sidebar-head">Daftar Perangkat <span id="device-count"></span></div>
+            <ul class="device-list" id="device-list"></ul>
+        </div>
     </div>
 
-    <!-- Modal Login -->
     <div class="modal-overlay" id="loginModal">
         <div class="modal-box" style="max-width: 350px;">
             <div class="modal-header">
-                <h3>Unlock Mode Admin</h3>
-                <button class="btn-close" onclick="closeModal('loginModal')">&times;</button>
+                <h3>Otentikasi Administrator</h3>
+                <button class="btn-close" data-action="closeLogin">&times;</button>
             </div>
-            <form action="/login" method="POST" class="form-vertical">
-                <div>
-                    <input type="password" name="password" placeholder="Password..." required autofocus>
-                </div>
-                <button type="submit" style="background:#f59e0b;">Masuk</button>
-            </form>
+            <div class="form-vertical">
+                <div><input type="password" id="password-input" placeholder="Kata sandi" required></div>
+                <button type="button" data-action="login">Masuk</button>
+            </div>
         </div>
     </div>
 
-    <!-- Modal Tambah Perangkat -->
-    {% if is_admin %}
     <div class="modal-overlay" id="addModal">
         <div class="modal-box">
             <div class="modal-header">
-                <h3>Tambah Perangkat Baru</h3>
-                <button class="btn-close" onclick="closeModal('addModal')">&times;</button>
+                <h3>Tambahkan Perangkat Baru</h3>
+                <button class="btn-close" data-action="closeAdd">&times;</button>
             </div>
-            <form action="/add" method="POST" class="form-vertical">
-                <div><label>Nama Perangkat / Lokasi</label><input type="text" name="name" required></div>
-                <div><label>IP Address</label><input type="text" name="ip" required></div>
-                <div><label>Koordinat (Lat, Lng)</label><input type="text" id="coords-input" name="coords" value="-7.058992, 111.814047" required></div>
+            <div class="form-vertical" id="addForm">
+                <div><label>Nama Perangkat / Lokasi</label><input type="text" id="f-name" required></div>
+                <div><label>IP Address</label><input type="text" id="f-ip" required></div>
+                <div><label>Koordinat (Lat, Lng)</label><input type="text" id="f-coords" value="-7.058992, 111.814047" required></div>
                 <div>
-                    <label>Parent (Sumber Koneksi)</label>
-                    <select name="parent_id">
-                        <option value="0">Pilih Sumber</option>
-                        {% for d in devices %}
-                        <option value="{{ d.id }}">{{ d.name }}</option>
-                        {% endfor %}
-                    </select>
+                    <label>Induk (Sumber Koneksi)</label>
+                    <select id="f-parent"></select>
                 </div>
-                <button type="submit">Simpan & Daftarkan</button>
-            </form>
+                <button type="button" data-action="add">Simpan &amp; Daftarkan</button>
+            </div>
+            <p id="add-error" class="form-error"></p>
         </div>
-    </div>
-    {% endif %}
-
-    <!-- Tabel Data Jaringan -->
-    <div class="table-container">
-        <table>
-            <thead>
-                <tr>
-                    <th>Perangkat</th>
-                    <th>IP</th>
-                    <th>Status</th>
-                    <th>Update</th>
-                    {% if is_admin %}<th>Aksi</th>{% endif %}
-                </tr>
-            </thead>
-            <tbody id="table-body">
-                {% for d in devices %}
-                <tr id="device-row-{{ d.id }}">
-                    <td><strong>{{ d.name }}</strong></td>
-                    <td><code>{{ d.ip }}</code></td>
-                    <td><span class="{{ d.status }} status-text">{{ d.status }}</span></td>
-                    <td class="time-text" style="color:#94a3b8; font-size: 0.75rem;">{{ d.last_check }}</td>
-                    {% if is_admin %}
-                    <td><a href="/delete/{{ d.id }}" class="btn-del" onclick="return confirm('Hapus?')">Hapus</a></td>
-                    {% endif %}
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
     </div>
 </div>
 
-<!-- Menjembatani Data Jinja2 / Flask ke JavaScript Terpisah secara Aman -->
-<script id="map-devices-data" type="application/json">
-    {{ devices | tojson }}
-</script>
-
+<script id="map-devices-data" type="application/json">{{ devices | tojson }}</script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<!-- Memanggil Script Terpisah -->
-<script src="{{ url_for('static', filename='monitor.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='monitor.js') }}"></script>
 </body>
 </html>

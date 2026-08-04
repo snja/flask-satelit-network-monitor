@@ -3,7 +3,7 @@ import json
 import platform
 import subprocess
 from datetime import datetime
-from flask import Flask, render_template, request, redirect, session
+from flask import Flask, render_template, request, session
 from apscheduler.schedulers.background import BackgroundScheduler
 
 # CONFIGURATION
@@ -67,75 +67,99 @@ scheduler.start()
 # --- ROUTES ---
 
 
+def is_admin():
+    return session.get("is_admin", False)
+
+
 @app.route("/")
 def index():
     devices = load_data()
     # Secara default, jika belum login admin, is_admin = False (Read-Only)
-    is_admin = session.get("is_admin", False)
-    return render_template("index.html", devices=devices, is_admin=is_admin)
+    return render_template("index.html", devices=devices, is_admin=is_admin())
 
-@app.route("/api/devices")
+
+@app.route("/api/devices", methods=["GET"])
 def api_devices():
     # Mengembalikan data devices terbaru dalam bentuk JSON murni
     return {"devices": load_data()}
 
-@app.route("/login", methods=["POST"])
+
+@app.route("/api/login", methods=["POST"])
 def login():
-    password = request.form.get("password")
-    if password == ADMIN_PASSWORD:
+    data = request.get_json(silent=True) or {}
+    if data.get("password") == ADMIN_PASSWORD:
         session["is_admin"] = True
-    return redirect("/")
+        return {"ok": True}
+    return {"error": "Kata sandi yang Anda masukkan salah."}, 401
 
 
-@app.route("/logout")
+@app.route("/api/logout", methods=["POST"])
 def logout():
     session["is_admin"] = False
-    return redirect("/")
+    return {"ok": True}
 
 
-@app.route("/add", methods=["POST"])
-def add_device():
-    if not session.get("is_admin", False):
-        return "Akses Ditolak: Anda berada dalam mode Read-Only", 403
-
-    name = request.form.get("name")
-    ip = request.form.get("ip")
-    coords = request.form.get("coords")
-    parent_id = int(request.form.get("parent_id", 0))
-
+def validate_device(data):
+    name = (data.get("name") or "").strip()
+    ip = (data.get("ip") or "").strip()
+    if not name or not ip:
+        return None, "Nama perangkat dan alamat IP wajib diisi."
     try:
-        lat, lng = map(float, coords.split(","))
-    except:
-        return "Format koordinat salah. Harus 'lat, lng'", 400
-
-    devices = load_data()
-    new_id = max([d["id"] for d in devices]) + 1 if devices else 1
-
-    new_device = {
-        "id": new_id,
+        lat, lng = float(data["lat"]), float(data["lng"])
+    except (KeyError, TypeError, ValueError):
+        return None, "Format koordinat tidak valid. Gunakan format 'lat, lng' berupa angka."
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        return None, "Koordinat berada di luar rentang yang valid."
+    try:
+        parent_id = int(data.get("parent_id", 0))
+    except (TypeError, ValueError):
+        return None, "parent_id harus berupa angka."
+    if parent_id < 0:
+        return None, "parent_id tidak valid."
+    return {
         "name": name,
         "ip": ip,
         "lat": lat,
         "lng": lng,
         "parent_id": parent_id,
+    }, None
+
+
+@app.route("/api/devices", methods=["POST"])
+def add_device():
+    if not is_admin():
+        return {"error": "Anda berada dalam mode read-only. Silakan login sebagai administrator."}, 403
+
+    device, err = validate_device(request.get_json(silent=True) or {})
+    if err:
+        return {"error": err}, 400
+
+    devices = load_data()
+    if device["parent_id"] and device["parent_id"] not in {d["id"] for d in devices}:
+        return {"error": "Perangkat induk (parent) tidak ditemukan."}, 400
+
+    new_device = {
+        "id": max([d["id"] for d in devices]) + 1 if devices else 1,
+        **device,
         "status": "Pending",
         "last_check": "-",
     }
-
     devices.append(new_device)
     save_data(devices)
-    return redirect("/")
+    return {"device": new_device}, 201
 
 
-@app.route("/delete/<int:device_id>")
+@app.route("/api/devices/<int:device_id>", methods=["DELETE"])
 def delete_device(device_id):
-    if not session.get("is_admin", False):
-        return "Akses Ditolak: Anda berada dalam mode Read-Only", 403
+    if not is_admin():
+        return {"error": "Anda berada dalam mode read-only. Silakan login sebagai administrator."}, 403
 
     devices = load_data()
-    devices = [d for d in devices if d["id"] != device_id]
-    save_data(devices)
-    return redirect("/")
+    remaining = [d for d in devices if d["id"] != device_id]
+    if len(remaining) == len(devices):
+        return {"error": "Perangkat yang dimaksud tidak ditemukan."}, 404
+    save_data(remaining)
+    return {"ok": True}
 
 
 if __name__ == "__main__":
